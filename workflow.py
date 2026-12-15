@@ -1,28 +1,5 @@
-from typing import TypedDict
-from agents.executor import (
-    validate_python_code,
-    save_generated_code,
-    save_test_code,
-)
 
-class TeamState(TypedDict, total=False):
-    requirement: str
-    project_plan: str
-    architecture: str
-
-    developer_code: str
-    developer_filename: str
-    developer_explanation: str
-
-    test_code: str
-    test_filename: str
-    test_cases: list
-    test_explanation: str
-
-    review: str
-    revision_count: int
-    validation_result: str
-
+import json
 
 from langgraph.graph import StateGraph, START, END
 
@@ -30,20 +7,38 @@ from agents.manager import project_manager
 from agents.architect import architect_agent
 from agents.developer import developer_agent
 from agents.tester import tester_agent
+from agents.executor import (
+    save_generated_code,
+    save_test_code,
+    validate_python_code,
+    run_pytest,
+)
 from agents.reviewer import reviewer_agent
+from graph.state import TeamState
 
 
-# Node 1: Project Manager
+# --------------------------------------------------
+# 1. PROJECT MANAGER
+# --------------------------------------------------
+
 def manager_node(state: TeamState):
+    print("\n[1/6] Manager agent started...")
+
     result = project_manager(state["requirement"])
+
+    print("[1/6] Manager agent completed.")
 
     return {
         "project_plan": result.model_dump_json(indent=2)
     }
 
 
-# Node 2: Software Architect
+# --------------------------------------------------
+# 2. SOFTWARE ARCHITECT
+# --------------------------------------------------
+
 def architect_node(state: TeamState):
+    print("\n[2/6] Architect agent started...")
     result = architect_agent(
         requirement=state["requirement"],
         project_plan=state["project_plan"]
@@ -54,32 +49,47 @@ def architect_node(state: TeamState):
     }
 
 
+# --------------------------------------------------
+# 3. DEVELOPER
+# --------------------------------------------------
 
 def developer_node(state: TeamState):
+    print("\n[3/6] Developer agent started...")
     revision_count = state.get("revision_count", 0)
 
     task = """
-    Implement a FastAPI user registration endpoint.
+    Implement the project described in the requirements
+    and architecture.
 
-    Requirements:
-    - Accept email and password.
-    - Validate user input.
-    - Hash passwords securely.
-    - Handle duplicate email addresses.
-    - Follow the provided architecture.
+    Produce a complete, executable Python implementation
+    in a single file named main.py.
+
+    Follow the architecture and cover the requested
+    functionality as completely as possible.
+
+    Include appropriate input validation, error handling,
+    and security practices.
+
+    Do not claim that the implementation has been tested.
     """
 
     if state.get("review"):
         task += f"""
 
         PREVIOUS IMPLEMENTATION:
-        {state["developer_code"]}
+        {state.get("developer_code", "")}
+
+        PREVIOUS TEST AND VALIDATION RESULTS:
+        {state.get("validation_result", "Not available")}
 
         REVIEWER FEEDBACK:
         {state["review"]}
 
-        Revise the previous implementation.
-        Address the reviewer's identified issues.
+        Revise the implementation.
+
+        Address failed tests, validation errors,
+        reviewer issues, and security concerns.
+
         Return the complete revised implementation.
         """
 
@@ -89,7 +99,12 @@ def developer_node(state: TeamState):
         task=task
     )
 
-    # Save the generated Python file.
+    if result.filename != "main.py":
+        raise ValueError(
+            "Developer agent must generate a file named main.py. "
+            f"Received: {result.filename}"
+        )
+
     saved_path = save_generated_code(
         result.filename,
         result.code
@@ -105,80 +120,48 @@ def developer_node(state: TeamState):
     }
 
 
+# --------------------------------------------------
+# 4. TESTER
+# --------------------------------------------------
+
 
 def tester_node(state: TeamState):
-    print("\n===== TESTER AGENT STARTED =====")
-    task = """
-    Generate pytest tests for the user registration
-    implementation.
-
-    Include:
-    - Successful registration
-    - Invalid email
-    - Missing password
-    - Duplicate email
-    - Password validation
-
-    Generate tests based only on implemented functionality.
-    """
+    print("\n[4/6] Tester agent started...")
 
     result = tester_agent(
         requirement=state["requirement"],
         developer_code=state["developer_code"],
-        task=task
+        task="""
+        Generate real integration tests for the implemented FastAPI endpoints.
+
+        Test registration, authentication, and other endpoints only
+        when they actually exist in the application.
+
+        Do not copy application code.
+        Do not generate placeholder tests.
+        """
     )
 
-    # Save generated test file.
     saved_path = save_test_code(
         result.test_filename,
         result.test_code
     )
 
-    print(f"\nTest file saved: {saved_path}")
-
     return {
-        "test_code": result.test_code,
         "test_filename": result.test_filename,
+        "test_code": result.test_code,
         "test_cases": result.test_cases,
-        "test_explanation": result.explanation
-    }
-
-# Node 5: Reviewer
-def reviewer_node(state: TeamState):
-    result = reviewer_agent(
-    requirement=state["requirement"],
-    architecture=state["architecture"],
-    developer_code=state["developer_code"],
-    test_code=state["test_code"],
-    validation_result=state.get(
-        "validation_result",
-        "Not performed"
-    )
-)
-
-    return {
-        "review": result.model_dump_json(indent=2)
+        "test_explanation": result.explanation,
     }
 
 
-import json
+# --------------------------------------------------
+# 5. VALIDATOR AND TEST RUNNER
+# --------------------------------------------------
 
-
-def route_after_review(state: TeamState):
-    review_data = json.loads(state["review"])
-
-    status = review_data.get("overall_status", "")
-
-    if (
-        status == "CHANGES_REQUESTED"
-        and state.get("revision_count", 0) < 2
-    ):
-        print("\nReviewer requested changes. Sending back to Developer...")
-        return "revise"
-
-    print("\nReview finished. Ending workflow.")
-    return "finish"
 def validator_node(state: TeamState):
+    print("\n[5/6] Validator started...")
+    print("\n===== CODE VALIDATION =====")
 
     developer_result = validate_python_code(
         state["developer_code"]
@@ -188,9 +171,24 @@ def validator_node(state: TeamState):
         state["test_code"]
     )
 
+    # Run pytest only when both files have valid syntax.
+    if (
+        developer_result["valid"]
+        and tester_result["valid"]
+    ):
+        pytest_result = run_pytest()
+    else:
+        pytest_result = {
+            "return_code": 1,
+            "stdout": "",
+            "stderr": "Pytest skipped because Python syntax validation failed.",
+            "passed": False
+        }
+
     validation_report = {
         "developer_code": developer_result,
         "test_code": tester_result,
+        "pytest": pytest_result,
         "developer_filename": state.get("developer_filename"),
         "test_filename": state.get("test_filename"),
         "files_saved": bool(
@@ -199,15 +197,14 @@ def validator_node(state: TeamState):
         )
     }
 
-    print("\n===== CODE VALIDATION =====")
-    print("\nDeveloper Code:")
+    print("\nDeveloper syntax:")
     print(developer_result)
 
-    print("\nTester Code:")
+    print("\nTest syntax:")
     print(tester_result)
 
-    print("\nFiles Saved:")
-    print(validation_report["files_saved"])
+    print("\nPytest results:")
+    print(pytest_result)
 
     return {
         "validation_result": json.dumps(
@@ -215,18 +212,85 @@ def validator_node(state: TeamState):
             indent=2
         )
     }
-# Build the graph
+
+
+# --------------------------------------------------
+# 6. CODE REVIEWER
+# --------------------------------------------------
+
+def reviewer_node(state: TeamState):
+    print("\n[6/6] Reviewer agent started...")
+    result = reviewer_agent(
+        requirement=state["requirement"],
+        architecture=state["architecture"],
+        developer_code=state["developer_code"],
+        test_code=state["test_code"],
+        validation_result=state.get(
+            "validation_result",
+            "Not performed"
+        )
+    )
+
+    return {
+        "review": result.model_dump_json(indent=2)
+    }
+
+
+# --------------------------------------------------
+# 7. REVIEW ROUTER
+# --------------------------------------------------
+
+def route_after_review(state: TeamState):
+    review_data = json.loads(state["review"])
+
+    validation_data = json.loads(
+        state.get("validation_result", "{}")
+    )
+
+    pytest_data = validation_data.get("pytest", {})
+
+    tests_passed = pytest_data.get("passed", False)
+
+    status = review_data.get("overall_status", "")
+
+    revision_count = state.get("revision_count", 0)
+
+    needs_revision = (
+        status == "CHANGES_REQUESTED"
+        or not tests_passed
+    )
+
+    if needs_revision and revision_count < 2:
+        print(
+            "\nRevision required. "
+            "Returning to Developer..."
+        )
+        return "revise"
+
+    if not tests_passed:
+        print(
+            "\nTests still failing after the allowed "
+            "development attempts."
+        )
+    else:
+        print("\nReview finished.")
+
+    return "finish"
+
+
+# --------------------------------------------------
+# 8. BUILD LANGGRAPH WORKFLOW
+# --------------------------------------------------
+
 builder = StateGraph(TeamState)
 
 builder.add_node("manager", manager_node)
 builder.add_node("architect", architect_node)
 builder.add_node("developer", developer_node)
 builder.add_node("tester", tester_node)
-builder.add_node("reviewer", reviewer_node)
 builder.add_node("validator", validator_node)
+builder.add_node("reviewer", reviewer_node)
 
-
-# Define execution order
 builder.add_edge(START, "manager")
 builder.add_edge("manager", "architect")
 builder.add_edge("architect", "developer")
@@ -243,7 +307,4 @@ builder.add_conditional_edges(
     }
 )
 
-
-# Compile the workflow
 app = builder.compile()
-

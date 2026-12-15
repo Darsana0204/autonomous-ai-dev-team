@@ -1,31 +1,27 @@
+
 import ast
 import subprocess
 import sys
 from pathlib import Path
 
 
-# Project directories
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 GENERATED_DIR = PROJECT_ROOT / "generated"
-TEST_DIR = PROJECT_ROOT / "tests"
+GENERATED_TEST_DIR = PROJECT_ROOT / "generated_tests"
 
 GENERATED_DIR.mkdir(exist_ok=True)
-TEST_DIR.mkdir(exist_ok=True)
+GENERATED_TEST_DIR.mkdir(exist_ok=True)
+
+# Make generated an importable Python package.
+(GENERATED_DIR / "__init__.py").touch(exist_ok=True)
 
 
 def validate_python_code(code: str) -> dict:
-    """
-    Validate Python syntax without executing the code.
-    """
+    """Check Python syntax without executing the code."""
     try:
         ast.parse(code)
-
-        return {
-            "valid": True,
-            "error": None
-        }
-
+        return {"valid": True, "error": None}
     except SyntaxError as exc:
         return {
             "valid": False,
@@ -36,22 +32,34 @@ def validate_python_code(code: str) -> dict:
         }
 
 
+def validate_or_raise(code: str):
+    """Validate generated code and return its result."""
+
+    result = validate_python_code(code)
+
+    if not result["valid"]:
+        raise ValueError(
+            f"Generated Python code is invalid: "
+            f"{result['error']}"
+        )
+
+    return result
+
+
 def _save_python_file(
     directory: Path,
     filename: str,
     code: str,
     required_prefix: str = ""
 ):
-    """
-    Safely save Python files inside an approved directory.
-    """
+    """Save Python files safely inside an approved directory."""
 
     if (
         not filename
         or Path(filename).name != filename
+        or filename in {".", ".."}
         or "/" in filename
         or "\\" in filename
-        or filename in {".", ".."}
     ):
         raise ValueError("Invalid filename.")
 
@@ -71,16 +79,12 @@ def _save_python_file(
         )
 
     file_path = directory / filename
-
     file_path.write_text(code, encoding="utf-8")
 
     return str(file_path)
 
 
 def save_generated_code(filename: str, code: str):
-    """
-    Save generated application code.
-    """
     return _save_python_file(
         GENERATED_DIR,
         filename,
@@ -89,11 +93,8 @@ def save_generated_code(filename: str, code: str):
 
 
 def save_test_code(filename: str, code: str):
-    """
-    Save generated pytest files.
-    """
     return _save_python_file(
-        TEST_DIR,
+        GENERATED_TEST_DIR,
         filename,
         code,
         required_prefix="test_"
@@ -102,20 +103,18 @@ def save_test_code(filename: str, code: str):
 
 def run_pytest():
     """
-    Execute pytest against the project test directory.
+    Run only AI-generated tests.
 
-    WARNING:
-    Pytest executes Python code. Use an isolated
-    environment for untrusted generated tests.
+    Generated Python code is executable and should be
+    tested in an isolated environment before production use.
     """
-
     try:
         result = subprocess.run(
             [
                 sys.executable,
                 "-m",
                 "pytest",
-                str(TEST_DIR),
+                str(GENERATED_TEST_DIR),
                 "-q"
             ],
             cwd=PROJECT_ROOT,

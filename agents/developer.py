@@ -49,15 +49,26 @@ def developer_agent(
         "explanation": "Implementation explanation"
     }}
 
-    RULES:
-    - Generate complete executable Python code.
-    - Follow the provided architecture.
-    - Use appropriate error handling.
-    - Write clean, maintainable code.
-    - Use exact lowercase JSON field names.
-    - Escape newlines and quotation marks correctly.
-    - Do not use Markdown code fences.
-    - Do not claim the code has been tested.
+    
+RULES:
+- Generate complete executable Python code.
+- Follow the provided architecture.
+- Use appropriate error handling.
+- Write clean, maintainable code.
+- Use exact lowercase JSON field names.
+- Escape newlines and quotation marks correctly.
+- Do not use Markdown code fences.
+- Do not claim the code has been tested.
+
+PYTHON SYNTAX REQUIREMENTS:
+- Ensure all function definitions are valid Python.
+- Never put a required parameter after a parameter with a default value.
+- Check indentation carefully.
+- Ensure all parentheses, brackets and braces are balanced.
+- Ensure every referenced variable and function is defined or imported.
+- Ensure all imports are valid.
+- Ensure the complete code can be parsed by Python.
+
     """
 
     return developer_llm.invoke(prompt)
