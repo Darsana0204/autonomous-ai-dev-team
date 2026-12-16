@@ -15,12 +15,13 @@ def client():
 def auth_headers(client):
     # Register a test user
     register_response = client.post(
-        "/users",
-        json={
-            "username": "testuser",
-            "password": "testpassword"
-        }
-    )
+    "/users",
+    json={
+        "username": "testuser",
+        "email": "testuser@example.com",
+        "password": "testpassword"
+    }
+)
 
     # If the user already exists, continue to login
     assert register_response.status_code in (201, 400, 409), (
@@ -47,12 +48,13 @@ def auth_headers(client):
 
 def test_user_registration(client):
     response = client.post(
-        "/users",
-        json={
-            "username": "registration_test_user",
-            "password": "testpassword"
-        }
-    )
+    "/users",
+    json={
+        "username": "registration_test_user",
+        "email": "registration_test_user@example.com",
+        "password": "testpassword"
+    }
+)
 
     assert response.status_code in (201, 400, 409), response.text
 
